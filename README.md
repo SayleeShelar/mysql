@@ -251,61 +251,95 @@ HAVING AVG(salary) > 55000;
 
 ## 11. Joins
 
-### Sample Tables
-**Students:**
-| id | name | dept_id |
-|----|------|---------|
-| 1  | Alice | 1       |
-| 2  | Bob | 1       |
-| 3  | Charlie | 999   | ← Orphan
+### Detailed Sample Tables (5 Rows Each)
+**Students Table (with orphans/extra):**
+| id | name     | dept_id |
+|----|----------|---------|
+| 1  | Alice    | 1       |
+| 2  | Bob      | 1       |
+| 3  | Charlie  | 999     | ← Orphan no dept
+| 4  | Diana    | 2       |
+| 5  | Eve      | 3       | ← dept3 no match
 
-**Departments:**
+**Departments Table (missing some student depts):**
 | id | dept_name |
 |----|-----------|
-| 1  | Computer  |
-| 2  | Math      |
+| 1  | Computer Science |
+| 2  | Mathematics     |
+| 3  | Physics         |
 
-### Joins Comparison Table
-| Join | Description | Includes |
-|------|-------------|----------|
-| **INNER** | Only matching | Alice, Bob |
-| **LEFT** | All students | + Charlie (NULL) |
-| **RIGHT** | All depts | + NULL students |
-| **CROSS** | All combos | 3×2 = 6 rows |
+### Joins Comparison Table (Detailed)
+| Join Type | Matching Logic | Result Rows | Use Case |
+|-----------|----------------|-------------|----------|
+| **INNER JOIN** | Only where dept_id = d.id | 3 rows (Alice,Bob,Diana) | Common reports |
+| **LEFT JOIN** | All students + matching depts | 5 rows (Charlie NULL) | Complete student list |
+| **RIGHT JOIN** | All depts + matching students | 3 rows (Eve NULL in students? No, reverse) | Complete dept list |
+| **FULL OUTER** | All from both (MySQL UNION) | 6 rows | Complete merge |
+| **CROSS JOIN** | Cartesian NxM | 5×3 = 15 rows | Rare, combos |
 
-### ASCII Join Diagrams
-```
-INNER JOIN:
-students  ┌───┐    departments
-Alice ────┼ X │─── Computer
-Bob   ────┘   │
-Charlie       │ NULL
-              └── Math
+### Step-by-Step INNER JOIN Process
+1. Students dept_id 1,2,3 → look departments id 1,2,3
+2. Match 1=1 (Alice/Bob), 2=2 (Diana), 3 no match
+3. Output only matches.
 
-LEFT JOIN (All students):
-Alice ────┌ X ─── Computer
-Bob   ────┤
-Charlie ──┘ NULL
-```
-
-**Query Examples & Results:**
-
-**INNER JOIN Result:**
+**INNER JOIN Query & Full Result Table:**
 ```sql
-SELECT s.name, d.dept_name 
-FROM students s INNER JOIN departments d ON s.dept_id = d.id;
+SELECT s.id, s.name AS student, d.dept_name 
+FROM students s 
+INNER JOIN departments d ON s.dept_id = d.id 
+ORDER BY s.id;
 ```
-| name | dept_name |
-|------|-----------|
-| Alice | Computer |
-| Bob   | Computer |
+| id | student | dept_name       |
+|----|---------|-----------------|
+| 1  | Alice   | Computer Science|
+| 2  | Bob     | Computer Science|
+| 4  | Diana   | Mathematics     |
+
+### LEFT JOIN Full Explanation
+All LEFT (students) + matching RIGHT.
 
 **LEFT JOIN Result:**
-| name | dept_name |
-|------|-----------|
-| Alice | Computer |
-| Bob   | Computer |
-| Charlie | NULL |
+| id | student | dept_name       |
+|----|---------|-----------------|
+| 1  | Alice   | Computer Science|
+| 2  | Bob     | Computer Science|
+| 3  | Charlie | NULL            |
+| 4  | Diana   | Mathematics     |
+| 5  | Eve     | NULL            |
+
+### RIGHT JOIN Result
+All RIGHT (depts) + matching LEFT.
+| id | student | dept_name |
+|----|---------|-----------|
+| 1  | Alice   | Computer Science |
+| 1  | Bob     | Computer Science |
+| 2  | Diana   | Mathematics     |
+| 3  | NULL    | Physics         |
+
+### CROSS JOIN Subset Example (2x2=4 rows)
+| student | dept_name     |
+|---------|---------------|
+| Alice   | Computer Science |
+| Alice   | Mathematics     |
+| Bob     | Computer Science |
+| Bob     | Mathematics     |
+
+### Advanced ASCII Diagrams
+```
+FULL TABLES MATCHING:
+
+Students: 1→Alice, 2→Bob, 3→Charlie(orphan), 4→Diana, 5→Eve(no3)
+
+Depts: 1→CS, 2→Math, 3→Physics
+
+INNER: 1-CS(Alice), 1-CS(Bob), 2-Math(Diana) ─── 3 matches
+
+LEFT : INNER + orphans NULL ─── 5 rows
+
+RIGHT: INNER + unmatched depts NULL students ─── 3 rows (extra Physics NULL student)
+```
+
+**Performance Note:** Indexes on join columns (dept_id, id). INNER fastest.
 
 ## 12. Subqueries
 
@@ -469,39 +503,104 @@ UPDATE students SET marks = 100;
 
 ## 21. Normalization
 
-### Unnormalized (Redundant)
-| student_name | course | instructor |
-|--------------|--------|------------|
-| Alice        | Math   | Prof.Smith |
-| Bob          | Math   | **Prof.Smith** ← Duplicate! |
+### Complete Step-by-Step Transformation (Detailed)
 
-**Problems**: Update anomaly, insert anomaly, delete anomaly.
+**Original Unnormalized Table (Problems):**
+| student_name | subjects_taken | instructor | room |
+|--------------|----------------|------------|------|
+| Alice        | Math,Physics   | Prof Smith,Prof Jones | R101,R102 | ← Multi-value, dup instr!
 
-### 1NF (Atomic Values)
-Split multi-values:
+**Problems Demonstrated:**
+- **Update Anomaly**: Change Prof Smith room? Update 50 rows.
+- **Insert Anomaly**: New student no subjects? Can't add.
+- **Delete Anomaly**: Delete last student → lose instructor data.
+
+### Step 1: 1NF - Atomic Values Only (No lists)
+Split multi-values into separate rows:
+
+**1NF Table:**
+| student_name | subject | instructor | room |
+|--------------|---------|------------|------|
+| Alice        | Math    | Prof Smith | R101 |
+| Alice        | Physics | Prof Jones | R102 |
+| Bob          | Math    | Prof Smith | R101 |
+
+**Improvement**: Single values per cell.
+
+### Step 2: 2NF - Eliminate Partial Dependencies
+Subject determines instructor/room (partial composite key).
+
+**Separate Tables:**
+**Students:**
+| student_id | name  |
+|------------|-------|
+| 1          | Alice |
+| 2          | Bob   |
+
+**Subjects (Entity):**
+| subject_id | subject  | instructor_id | room |
+|------------|----------|---------------|------|
+| 1          | Math     | 101           | R101 |
+| 2          | Physics  | 102           | R102 |
+
+**Enrollment:**
+| student_id | subject_id |
+|------------|------------|
+| 1          | 1          |
+| 1          | 2          |
+| 2          | 1          |
+
+**Instructors:**
+| instructor_id | name      |
+|---------------|-----------|
+| 101           | Prof Smith|
+| 102           | Prof Jones|
+
+**Improvement**: Subject info once. Update Prof Smith room → 1 place.
+
+### Step 3: 3NF - Eliminate Transitive Dependencies
+Subject → instructor/room transitive (not direct key).
+
+**Courses Table (Split instructor):**
+| course_id | course_name | instructor_id |
+|-----------|-------------|---------------|
+| 1         | Math        | 101           |
+| 2         | Physics     | 102           |
+
+| room_id | course_id | room |
+|---------|-----------|------|
+| 1       | 1         | R101 |
+| 2       | 2         | R102 |
+
+**Benefits Now:**
+- Insert Bob Math: Add enrollment row (no course needed yet).
+- Delete Alice: Keep course info.
+- Update Smith room: Update rooms table.
+
+### Step 4: BCNF (Boyce-Codd Normal Form)
+Every determinant is candidate key.
+
+**Example Violation**: If room → course (one room one course), split further if needed.
+
+**Final Schema Summary:**
 ```
-student_courses:
-student_id | course_id
-1 | Math
+Students(student_id PK, name)
+Courses(course_id PK, name, instructor_id FK)
+Rooms(room_id PK, course_id FK, room_number)
+Instructors(instr_id PK, name)
+Enrollments(student_id FK, course_id FK)
 ```
 
-### 2NF (No Partial Dependencies)
-```
-students(id PK, name)
-courses(id PK, name)
-student_courses(student_id FK, course_id FK)
-```
+### Anomalies Prevented Table
+| Anomaly Type | Unnormalized Problem | Normalized Solution |
+|--------------|---------------------|---------------------|
+| **INSERT** | Can't add course no students | Add course anytime |
+| **UPDATE** | Update instructor 10 rows | Update 1 row |
+| **DELETE** | Delete student lose course data | Keep course |
 
-### 3NF (No Transitive Dependencies)
-```
-instructors(id PK, name='Prof.Smith')
-courses(course_id PK, instr_id FK)
-```
+**When to Stop**: 3NF usually sufficient. Denormalize for read speed.
 
-### BCNF (Every Determinant = Candidate Key)
-Advanced 3NF refinement.
-
-**Benefits**: No redundancy → No anomalies → Efficient storage.
+**Memory Aid**: **Normal = No Repeat**!
 
 ## 22. Locks and Concurrency
 
